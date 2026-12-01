@@ -13,6 +13,7 @@ const ASSETS_TO_CACHE = [
   './manifest.json',
   './templates.js',
   './compromise.js',
+  './sync-history.js',
   './favicon.png',
   './icon-192.png',
   './icon-512.png',

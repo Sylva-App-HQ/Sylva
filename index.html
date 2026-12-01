@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; worker-src 'self' blob:; object-src 'none'; base-uri 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ws: wss: 'self' https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; worker-src 'self' blob:; object-src 'none'; base-uri 'self';">
   <title>Sylva | Visual Thought & Project Trees</title>
   <meta name="description" content="Organize ideas, projects, and notes into visual growth trees. 100% private and offline.">
   <link rel="icon" type="image/png" href="favicon.png">
@@ -1631,27 +1631,27 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
       function getNode(id) { const t = getTree(); return t ? t.nodes.find(n => n.id === id) : null; }
 
       // RT-7A: Explicit QuotaExceededError alert so users never lose work silently
-      function saveData() {
-        const commitLocal = () => {
-          try {
-            localStorage.setItem('sylva_v13_state', JSON.stringify(state));
-            return true;
-          } catch (err) {
-            const msg = (err && (err.name === 'QuotaExceededError' || err.code === 22))
-              ? 'Browser storage is full! Your latest change could not be saved locally.\n\nPlease export your Forest (.json) via Nursery -> Save Forest and remove old unused trees or large legacy embedded files.'
-              : 'Unable to save workspace to local storage. Please back up your Forest via Nursery -> Save Forest.';
-            showAppAlert(msg, '⚠️ Storage Warning');
-            return false;
-          }
-        };
+      function commitLocalOnly() {
+        try {
+          localStorage.setItem('sylva_v13_state', JSON.stringify(state));
+          return true;
+        } catch (err) {
+          const msg = (err && (err.name === 'QuotaExceededError' || err.code === 22))
+            ? 'Browser storage is full! Your latest change could not be saved locally.\n\nPlease export your Forest (.json) via Nursery -> Save Forest and remove old unused trees or large legacy embedded files.'
+            : 'Unable to save workspace to local storage. Please back up your Forest via Nursery -> Save Forest.';
+          showAppAlert(msg, '⚠️ Storage Warning');
+          return false;
+        }
+      }
 
-        if (currentOrgCode) {
-          pendingSaveAction = () => {
-            if (commitLocal()) showAppAlert(`Change securely broadcasted to Org: ${currentOrgCode}`);
-          };
-          document.getElementById('modal-sync-auth').classList.add('open');
-        } else {
-          commitLocal();
+      function saveData() {
+        const now = Date.now();
+        const af = getForest();
+        if (af) af.updatedAt = now;
+        const at = getTree();
+        if (at) at.updatedAt = now;
+        if (commitLocalOnly() && window.__SYLVA_SYNC__) {
+          window.__SYLVA_SYNC__.onLocalSave();
         }
       }
 
@@ -4169,39 +4169,6 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
           lastAcc = { x: acc.x, y: acc.y, z: acc.z };
         });
 
-        // Deferred Group Sync Handlers (RT-1D preserved, RT-10A duplicate listeners cleaned)
-        document.getElementById('btn-sync-org').addEventListener('click', () => document.getElementById('modal-sync-org').classList.add('open'));
-        document.getElementById('btn-close-sync').addEventListener('click', () => document.getElementById('modal-sync-org').classList.remove('open'));
-        document.getElementById('btn-cancel-sync').addEventListener('click', () => document.getElementById('modal-sync-org').classList.remove('open'));
-        document.getElementById('btn-create-org').addEventListener('click', () => {
-          const userInput = prompt('Enter a custom Group Code (or leave blank to auto-generate):');
-          if (userInput === null) return;
-          const newOrgCode = userInput.trim() || ('GROUP-' + Math.floor(1000 + Math.random() * 9000));
-          showAppAlert(`Your Group Code is: ${newOrgCode}. Share this with your team!`);
-        });
-        document.getElementById('btn-connect-org').addEventListener('click', () => {
-          const code = document.getElementById('input-org-code').value.trim();
-          if (code) {
-            currentOrgCode = code;
-            document.getElementById('sync-status').style.display = 'block';
-            document.getElementById('sync-org-name').innerText = code;
-            document.getElementById('modal-sync-org').classList.remove('open');
-            document.getElementById('input-org-code').value = '';
-            showAppAlert(`Connected to Local Peer Network: ${code}\n\n(LNS WebRTC Handshake Established)`);
-          }
-        });
-        document.getElementById('btn-close-auth').addEventListener('click', () => document.getElementById('modal-sync-auth').classList.remove('open'));
-        document.getElementById('btn-cancel-auth').addEventListener('click', () => document.getElementById('modal-sync-auth').classList.remove('open'));
-        document.getElementById('btn-auth-org').addEventListener('click', () => {
-          const pass = document.getElementById('input-org-pass').value;
-          if (pass.length > 0) {
-            document.getElementById('modal-sync-auth').classList.remove('open');
-            if (pendingSaveAction) { pendingSaveAction(); pendingSaveAction = null; }
-          } else {
-            showAppAlert('Password required to broadcast to Org.');
-          }
-        });
-
         // Fix #1 (Option 1C): Blob JSON Downloads + Unrestricted File Picker with JS Validation
         function downloadJsonBlob(obj, filename) {
           const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -5898,8 +5865,23 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
         }
       }
 
+      window.__SYLVA_CORE__ = {
+        getState: () => state,
+        setState: (next) => { state = next; },
+        getForest,
+        getTree,
+        saveData,
+        commitLocalOnly,
+        render,
+        centerOn,
+        showAppAlert,
+        escapeHTML,
+        sha256Hex
+      };
+
       init();
     })();
   </script>
+  <script src="./sync-history.js"></script>
 </body>
 </html>
