@@ -2336,91 +2336,149 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
         } else {
           const t = getTree(); if (!t || !t.nodes || t.nodes.length === 0) return;
           const activeNodes = t.nodes.filter(n => !n.harvested);
-          const root = activeNodes.find(n => n.type === 'trunk') || activeNodes[0]; if (!root) return;
+          const root = activeNodes.find(n => n.type === 'trunk') || activeNodes[0];
+          if (!root) return;
 
-          const childrenMap = {};
-          activeNodes.forEach(n => childrenMap[n.id] = []);
+          const byId = new Map(activeNodes.map(n => [n.id, n]));
+          const childrenMap = new Map();
+          activeNodes.forEach(n => childrenMap.set(n.id, []));
+
+          // Build cycle-safe tree hierarchy anchored at root
           activeNodes.forEach(n => {
-            if (n.id !== root.id) {
-              const pid = (n.parentId && childrenMap[n.parentId]) ? n.parentId : root.id;
-              childrenMap[pid].push(n);
+            if (n.id === root.id) return;
+            const pid = (n.parentId && byId.has(n.parentId) && n.parentId !== n.id) ? n.parentId : root.id;
+            childrenMap.get(pid).push(n);
+          });
+
+          // Attach any unreachable/cyclic orphans back to root so nothing is left behind
+          const reachable = new Set();
+          (function markReachable(id) {
+            if (reachable.has(id)) return;
+            reachable.add(id);
+            (childrenMap.get(id) || []).forEach(c => markReachable(c.id));
+          })(root.id);
+          activeNodes.forEach(n => {
+            if (!reachable.has(n.id)) {
+              childrenMap.get(root.id).push(n);
+              reachable.add(n.id);
             }
           });
 
-          root.x = 5000 - 95;
-          root.y = 5000;
+          const NODE_W = 190;
+          const GAP_X = 24;
+          const PAIR_GAP_X = 40;
+          const ROW_STEP = 108;
+          const LEAF_ROW_STEP = 92;
 
-          function layoutBough(branchNode, startX, startY, outDir) {
-            branchNode.x = startX - 95;
-            branchNode.y = startY;
-            const kids = childrenMap[branchNode.id] || [];
-            if (kids.length === 0) return startY + 85;
+          // Group 3+ childless leaves into a compact 2-column block while keeping every
+          // branch subtree in its own collision-free horizontal lane.
+          function buildUnits(nodeId) {
+            const kids = childrenMap.get(nodeId) || [];
+            if (kids.length === 0) return [];
 
-            let cursorY = startY + 125;
-            const pairHSpacing = 215;
-            const vStep = 115;
+            const branches = kids.filter(k => (childrenMap.get(k.id) || []).length > 0);
+            const leaves = kids.filter(k => (childrenMap.get(k.id) || []).length === 0);
 
-            for (let i = 0; i < kids.length; i += 2) {
-              const rowKids = kids.slice(i, i + 2);
-              const rowIndex = Math.floor(i / 2);
-              const flareShift = outDir * ((rowIndex + 1) * 38);
-              const rowCenterX = startX + flareShift;
-
-              if (rowKids.length === 1) {
-                const k = rowKids[0];
-                k.x = rowCenterX - 95;
-                k.y = cursorY;
-                let subBottom = cursorY + 85;
-                if ((childrenMap[k.id] || []).length > 0) subBottom = layoutBough(k, rowCenterX, cursorY, outDir);
-                cursorY = Math.max(cursorY + vStep, subBottom + 30);
-              } else {
-                const leftKid = rowKids[0], rightKid = rowKids[1];
-                const leftX = rowCenterX - (pairHSpacing / 2);
-                const rightX = rowCenterX + (pairHSpacing / 2);
-                const leftDrop = outDir < 0 ? 18 : 0;
-                const rightDrop = outDir > 0 ? 18 : 0;
-
-                leftKid.x = leftX - 95; leftKid.y = cursorY + leftDrop;
-                rightKid.x = rightX - 95; rightKid.y = cursorY + rightDrop;
-
-                let maxSubBottom = cursorY + 85 + Math.max(leftDrop, rightDrop);
-                if ((childrenMap[leftKid.id] || []).length > 0) maxSubBottom = Math.max(maxSubBottom, layoutBough(leftKid, leftX, leftKid.y, outDir <= 0 ? -1 : 1));
-                if ((childrenMap[rightKid.id] || []).length > 0) maxSubBottom = Math.max(maxSubBottom, layoutBough(rightKid, rightX, rightKid.y, outDir >= 0 ? 1 : -1));
-                cursorY = Math.max(cursorY + vStep, maxSubBottom + 30);
+            if (branches.length === 0) {
+              if (leaves.length <= 2) {
+                return leaves.map(n => ({ kind: 'node', node: n }));
               }
+              return [{ kind: 'leafGrid', nodes: leaves }];
             }
-            return cursorY;
-          }
 
-          const topBranches = childrenMap[root.id] || [];
-          const totalB = topBranches.length;
-          if (totalB <= 3) {
-            const spread = 340;
-            const startX = 5000 - ((totalB - 1) * spread) / 2;
-            topBranches.forEach((b, idx) => {
-              const bx = startX + (idx * spread);
-              const outDir = bx < 4990 ? -1 : (bx > 5010 ? 1 : 0);
-              const centerDrop = outDir === 0 ? 50 : 0;
-              layoutBough(b, bx, 5165 + centerDrop, outDir);
+            if (leaves.length <= 2) {
+              return kids.map(n => ({ kind: 'node', node: n }));
+            }
+
+            const units = [];
+            let insertedLeafGrid = false;
+            kids.forEach(k => {
+              if ((childrenMap.get(k.id) || []).length > 0) {
+                units.push({ kind: 'node', node: k });
+              } else if (!insertedLeafGrid) {
+                units.push({ kind: 'leafGrid', nodes: leaves });
+                insertedLeafGrid = true;
+              }
             });
-          } else {
-            const totalTiers = Math.ceil(totalB / 2);
-            let tierStartY = 5160;
-            for (let tier = 0; tier < totalTiers; tier++) {
-              const leftB = topBranches[tier * 2];
-              const rightB = topBranches[tier * 2 + 1];
-              if (leftB && rightB) {
-                let spreadFromCenter = 380;
-                if (totalTiers >= 3 && tier === 1) spreadFromCenter = 430;
-                else if (tier === totalTiers - 1) spreadFromCenter = 245;
-                const b1Bottom = layoutBough(leftB, 5000 - spreadFromCenter, tierStartY, -1);
-                const b2Bottom = layoutBough(rightB, 5000 + spreadFromCenter, tierStartY, 1);
-                tierStartY = Math.max(b1Bottom, b2Bottom) + 25;
-              } else if (leftB) {
-                tierStartY = layoutBough(leftB, 5000, tierStartY + 10, 0) + 25;
-              }
-            }
+            return units;
           }
+
+          const widthCache = new Map();
+          const unitCache = new Map();
+
+          function measure(nodeId, stack) {
+            if (widthCache.has(nodeId)) return widthCache.get(nodeId);
+            if (stack.has(nodeId)) return NODE_W;
+            stack.add(nodeId);
+
+            const units = buildUnits(nodeId);
+            unitCache.set(nodeId, units);
+
+            if (units.length === 0) {
+              widthCache.set(nodeId, NODE_W);
+              stack.delete(nodeId);
+              return NODE_W;
+            }
+
+            let totalW = 0;
+            units.forEach((u, idx) => {
+              if (u.kind === 'node') {
+                u.width = measure(u.node.id, stack);
+              } else {
+                u.width = NODE_W * 2 + PAIR_GAP_X;
+              }
+              totalW += u.width + (idx > 0 ? GAP_X : 0);
+            });
+
+            const finalW = Math.max(NODE_W, totalW);
+            widthCache.set(nodeId, finalW);
+            stack.delete(nodeId);
+            return finalW;
+          }
+
+          function place(node, centerX, topY, placedSet) {
+            if (placedSet.has(node.id)) return;
+            placedSet.add(node.id);
+
+            node.x = Math.round(centerX - NODE_W / 2);
+            node.y = Math.round(topY);
+
+            const units = unitCache.get(node.id) || [];
+            if (units.length === 0) return;
+
+            const totalW = units.reduce((sum, u, idx) => sum + u.width + (idx > 0 ? GAP_X : 0), 0);
+            let cursorX = centerX - totalW / 2;
+
+            units.forEach((u, idx) => {
+              const unitCenterX = cursorX + u.width / 2;
+              const isInteriorStagger = units.length >= 3 && idx % 2 === 1;
+              const childY = topY + ROW_STEP + (isInteriorStagger ? 26 : 0);
+
+              if (u.kind === 'node') {
+                place(u.node, unitCenterX, childY, placedSet);
+              } else {
+                const leftX = Math.round(unitCenterX - PAIR_GAP_X / 2 - NODE_W);
+                const rightX = Math.round(unitCenterX + PAIR_GAP_X / 2);
+                const count = u.nodes.length;
+
+                u.nodes.forEach((leaf, i) => {
+                  if (placedSet.has(leaf.id)) return;
+                  placedSet.add(leaf.id);
+                  const row = Math.floor(i / 2);
+                  const isRight = i % 2 === 1;
+                  const isLoneLast = (i === count - 1) && !isRight;
+                  leaf.x = isLoneLast ? Math.round(unitCenterX - NODE_W / 2) : (isRight ? rightX : leftX);
+                  leaf.y = Math.round(childY + row * LEAF_ROW_STEP + (isRight ? 14 : 0));
+                });
+              }
+
+              cursorX += u.width + GAP_X;
+            });
+          }
+
+          measure(root.id, new Set());
+          place(root, 5000, 5000, new Set());
+
           saveData(); render();
           setTimeout(() => smoothFocusOnTree(t), 80);
         }
@@ -4547,10 +4605,11 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
           if (n.x < minX) minX = n.x; if (n.x > maxX) maxX = n.x;
           if (n.y < minY) minY = n.y; if (n.y > maxY) maxY = n.y;
         });
-        const topSafeZone = 165, bottomSafeZone = 75;
-        const usableHeight = Math.max(220, window.innerHeight - topSafeZone - bottomSafeZone);
-        const usableWidth = Math.max(220, window.innerWidth - 120);
-        const targetScale = Math.min(usableWidth / Math.max(1, (maxX - minX) + 190), usableHeight / Math.max(1, (maxY - minY) + 80), 1.0);
+        const topSafeZone = 165, bottomSafeZone = 160;
+        const sidePad = window.innerWidth < 600 ? 28 : 96;
+        const usableHeight = Math.max(200, window.innerHeight - topSafeZone - bottomSafeZone);
+        const usableWidth = Math.max(200, window.innerWidth - sidePad);
+        const targetScale = Math.min(usableWidth / Math.max(1, (maxX - minX) + 190), usableHeight / Math.max(1, (maxY - minY) + 90), 1.0);
         const centerX = (minX + maxX + 190) / 2, centerY = (minY + maxY + 80) / 2;
         world.style.transition = 'transform 0.8s cubic-bezier(0.25, 1, 0.5, 1)';
         state.scale = targetScale;
