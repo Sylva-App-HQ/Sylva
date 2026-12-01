@@ -11,19 +11,19 @@
   "orientation": "any",
   "icons": [
     {
-      "src": "./icon-192.png?v=3",
+      "src": "./icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icon-512.png?v=3",
+      "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icon-512.png?v=3",
+      "src": "./icon-512-maskable.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
@@ -35,14 +35,14 @@
       "short_name": "New Tree",
       "description": "Start a new blank tree",
       "url": "./index.html?action=new",
-      "icons": [{ "src": "./icon-192.png?v=3", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "View Templates",
       "short_name": "Templates",
       "description": "Open the template library",
       "url": "./index.html?action=templates",
-      "icons": [{ "src": "./icon-192.png?v=3", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }
