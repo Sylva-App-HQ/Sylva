@@ -846,8 +846,10 @@ Kitchen:
           <button class="btn btn-small" id="btn-close-studio">×</button>
         </div>
       </div>
-      <div id="studio-preview-container" style="flex: 1; overflow: auto; padding: 20px; background: #1E293B; display: flex; justify-content: center; align-items: flex-start; user-select: text; -webkit-user-select: text;">
-        <div id="studio-paper" style="background: #FFFFFF; color: #0F172A; width: 1000px; min-width: 820px; padding: 32px; border-radius: 6px; box-shadow: 0 12px 36px rgba(0,0,0,0.6); font-family: 'Segoe UI', -apple-system, Arial, sans-serif;"></div>
+      <div id="studio-preview-container" style="flex: 1; overflow: hidden; position: relative; background: #1E293B; touch-action: none; cursor: grab;">
+        <div id="studio-stage" style="position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform;">
+          <div id="studio-paper" style="background: #FFFFFF; color: #0F172A; width: 1000px; padding: 32px; border-radius: 6px; box-shadow: 0 12px 36px rgba(0,0,0,0.6); font-family: 'Segoe UI', -apple-system, Arial, sans-serif;"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -1360,7 +1362,20 @@ Kitchen:
       function escapeHTML(str) {
         if (str === null || str === undefined) return '';
 return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>/g, '\x26gt;').replace(/"/g, '\x26quot;').replace(/'/g, '\x26#39;');      }
+        const CORPORATE_NODE_TYPES = {
+        trunk: 'Project',
+        branch: 'Category',
+        fruit: 'Deliverable',
+        leaf: 'Documentation',
+        acorn: 'Reference',
+        pinecone: 'Recurring Deliverable',
+        seed: 'Linked Project'
+      };
 
+      function getCorporateNodeType(type) {
+        const key = String(type || 'leaf').toLowerCase();
+        return CORPORATE_NODE_TYPES[key] || 'Documentation';
+      }
       function getNodeIcon(type, linkId = null) {
         if (type === 'trunk') return '🪵';
         if (type === 'branch') return linkId ? '🌰' : '🌳';
@@ -2301,7 +2316,7 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
           card.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px; gap:8px; flex-wrap:wrap;">
               <strong style="font-size:14px;">${escapeHTML(n.title)}${ripeBadge}${cpmBadge}${riskBadge}${warnBadge}</strong>
-              <span style="font-size:10px; padding:2px 6px; background:var(--bg-surface-elevated); border-radius:4px; color:var(--text-muted);">${escapeHTML((n.type || 'leaf').toUpperCase())}</span>
+              <span style="font-size:10px; padding:2px 6px; background:var(--bg-surface-elevated); border-radius:4px; color:var(--text-muted);">${escapeHTML(getCorporateNodeType(n.type))}</span>
             </div>
             <div style="display:flex; gap: 16px; flex-wrap:wrap; font-size:12px; color:var(--text-muted);">
               <div><strong>Start:</strong> ${escapeHTML(n.startDate || 'Unscheduled')}</div>
@@ -2316,7 +2331,6 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
         });
       }
 
-      // Fix #4 (Auto-Tidy) bookmarked for later — preserved intact
       function autoTidyNodes() {
         if (state.viewMode === 'forest') {
           const f = getForest(); if (!f || !f.trees) return;
@@ -2343,14 +2357,13 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
           const childrenMap = new Map();
           activeNodes.forEach(n => childrenMap.set(n.id, []));
 
-          // Build cycle-safe tree hierarchy anchored at root
+          // Build cycle-safe hierarchy anchored at root
           activeNodes.forEach(n => {
             if (n.id === root.id) return;
             const pid = (n.parentId && byId.has(n.parentId) && n.parentId !== n.id) ? n.parentId : root.id;
             childrenMap.get(pid).push(n);
           });
 
-          // Attach any unreachable/cyclic orphans back to root so nothing is left behind
           const reachable = new Set();
           (function markReachable(id) {
             if (reachable.has(id)) return;
@@ -2365,75 +2378,111 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
           });
 
           const NODE_W = 190;
-          const GAP_X = 24;
-          const PAIR_GAP_X = 40;
-          const ROW_STEP = 108;
-          const LEAF_ROW_STEP = 92;
+          const GAP_X = 26;
+          const CHILD_GAP_Y = 44;
+          const MAX_ROW_W = 1080;
 
-          // Group 3+ childless leaves into a compact 2-column block while keeping every
-          // branch subtree in its own collision-free horizontal lane.
-          function buildUnits(nodeId) {
-            const kids = childrenMap.get(nodeId) || [];
-            if (kids.length === 0) return [];
-
-            const branches = kids.filter(k => (childrenMap.get(k.id) || []).length > 0);
-            const leaves = kids.filter(k => (childrenMap.get(k.id) || []).length === 0);
-
-            if (branches.length === 0) {
-              if (leaves.length <= 2) {
-                return leaves.map(n => ({ kind: 'node', node: n }));
-              }
-              return [{ kind: 'leafGrid', nodes: leaves }];
+          function getNodeHeight(n) {
+            const el = document.getElementById(n.id) || document.querySelector(`[data-id="${n.id}"]`);
+            if (el && el.offsetHeight > 30) {
+              return Math.min(260, Math.max(54, Math.ceil(el.offsetHeight)));
             }
-
-            if (leaves.length <= 2) {
-              return kids.map(n => ({ kind: 'node', node: n }));
-            }
-
-            const units = [];
-            let insertedLeafGrid = false;
-            kids.forEach(k => {
-              if ((childrenMap.get(k.id) || []).length > 0) {
-                units.push({ kind: 'node', node: k });
-              } else if (!insertedLeafGrid) {
-                units.push({ kind: 'leafGrid', nodes: leaves });
-                insertedLeafGrid = true;
-              }
-            });
-            return units;
+            const hasBody = Boolean(
+              (n.notes && n.notes.trim()) ||
+              (n.desc && n.desc.trim()) ||
+              (n.content && n.content.trim())
+            );
+            return hasBody ? 94 : 62;
           }
 
-          const widthCache = new Map();
-          const unitCache = new Map();
+          const layoutCache = new Map();
 
-          function measure(nodeId, stack) {
-            if (widthCache.has(nodeId)) return widthCache.get(nodeId);
-            if (stack.has(nodeId)) return NODE_W;
+          function measure(nodeId, depth, stack) {
+            if (layoutCache.has(nodeId)) return layoutCache.get(nodeId);
+            const node = byId.get(nodeId);
+            const nodeH = node ? getNodeHeight(node) : 62;
+
+            if (stack.has(nodeId)) {
+              return { mode: 'leaf', leftExtent: NODE_W / 2, rightExtent: NODE_W / 2, height: nodeH, nodeH };
+            }
             stack.add(nodeId);
 
-            const units = buildUnits(nodeId);
-            unitCache.set(nodeId, units);
-
-            if (units.length === 0) {
-              widthCache.set(nodeId, NODE_W);
+            const kids = childrenMap.get(nodeId) || [];
+            if (kids.length === 0) {
+              const res = { mode: 'leaf', leftExtent: NODE_W / 2, rightExtent: NODE_W / 2, height: nodeH, nodeH };
+              layoutCache.set(nodeId, res);
               stack.delete(nodeId);
-              return NODE_W;
+              return res;
             }
 
-            let totalW = 0;
-            units.forEach((u, idx) => {
-              if (u.kind === 'node') {
-                u.width = measure(u.node.id, stack);
-              } else {
-                u.width = NODE_W * 2 + PAIR_GAP_X;
-              }
-              totalW += u.width + (idx > 0 ? GAP_X : 0);
-            });
+            const items = kids.map(kid => ({ kid, cm: measure(kid.id, depth + 1, stack) }));
+            const rowTotalW = items.reduce(
+              (sum, it, idx) => sum + it.cm.leftExtent + it.cm.rightExtent + (idx > 0 ? GAP_X : 0),
+              0
+            );
 
-            const finalW = Math.max(NODE_W, totalW);
-            widthCache.set(nodeId, finalW);
+            // Use a horizontal row only for 1-2 children (or 3 compact root branches);
+            // wrap 4+ root children or 3+ sub-branch children into a balanced 2-column spine.
+            const useRow =
+              kids.length === 1 ||
+              (kids.length === 2 && rowTotalW <= MAX_ROW_W) ||
+              (depth === 0 && kids.length === 3 && rowTotalW <= MAX_ROW_W);
+
+            let res;
+            if (useRow) {
+              const maxChildH = Math.max(...items.map(it => it.cm.height));
+              const halfW = rowTotalW / 2;
+              res = {
+                mode: 'row',
+                items,
+                rowTotalW,
+                leftExtent: Math.max(NODE_W / 2, halfW),
+                rightExtent: Math.max(NODE_W / 2, halfW),
+                height: nodeH + CHILD_GAP_Y + maxChildH,
+                nodeH
+              };
+            } else {
+              const allLeaves = items.every(it => it.cm.mode === 'leaf');
+              const spineGap = allLeaves ? 36 : (depth === 0 ? 76 : 44);
+              const tierGapY = allLeaves ? 24 : 34;
+
+              let leftY = 0, rightY = 0, maxLeftW = 0, maxRightW = 0;
+              const placements = [];
+
+              items.forEach((it, idx) => {
+                const w = it.cm.leftExtent + it.cm.rightExtent;
+                const isLoneCenterLeaf = allLeaves && idx === items.length - 1 && Math.abs(leftY - rightY) <= 24;
+
+                if (isLoneCenterLeaf) {
+                  const relY = Math.max(leftY, rightY);
+                  placements.push({ kid: it.kid, cm: it.cm, side: 'center', relY });
+                  leftY = rightY = relY + it.cm.height + tierGapY;
+                } else if (leftY <= rightY) {
+                  placements.push({ kid: it.kid, cm: it.cm, side: 'left', relY: leftY });
+                  if (w > maxLeftW) maxLeftW = w;
+                  leftY += it.cm.height + tierGapY;
+                } else {
+                  placements.push({ kid: it.kid, cm: it.cm, side: 'right', relY: rightY });
+                  if (w > maxRightW) maxRightW = w;
+                  rightY += it.cm.height + tierGapY;
+                }
+              });
+
+              const bodyH = Math.max(0, Math.max(leftY, rightY) - tierGapY);
+              res = {
+                mode: 'spine',
+                placements,
+                spineGap,
+                leftExtent: Math.max(NODE_W / 2, spineGap / 2 + maxLeftW),
+                rightExtent: Math.max(NODE_W / 2, spineGap / 2 + maxRightW),
+                height: nodeH + CHILD_GAP_Y + bodyH,
+                nodeH
+              };
+            }
+
+            layoutCache.set(nodeId, res);
             stack.delete(nodeId);
-            return finalW;
+            return res;
           }
 
           function place(node, centerX, topY, placedSet) {
@@ -2443,47 +2492,37 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
             node.x = Math.round(centerX - NODE_W / 2);
             node.y = Math.round(topY);
 
-            const units = unitCache.get(node.id) || [];
-            if (units.length === 0) return;
+            const m = layoutCache.get(node.id);
+            if (!m || m.mode === 'leaf') return;
 
-            const totalW = units.reduce((sum, u, idx) => sum + u.width + (idx > 0 ? GAP_X : 0), 0);
-            let cursorX = centerX - totalW / 2;
+            const startY = topY + m.nodeH + CHILD_GAP_Y;
 
-            units.forEach((u, idx) => {
-              const unitCenterX = cursorX + u.width / 2;
-              const isInteriorStagger = units.length >= 3 && idx % 2 === 1;
-              const childY = topY + ROW_STEP + (isInteriorStagger ? 26 : 0);
-
-              if (u.kind === 'node') {
-                place(u.node, unitCenterX, childY, placedSet);
-              } else {
-                const leftX = Math.round(unitCenterX - PAIR_GAP_X / 2 - NODE_W);
-                const rightX = Math.round(unitCenterX + PAIR_GAP_X / 2);
-                const count = u.nodes.length;
-
-                u.nodes.forEach((leaf, i) => {
-                  if (placedSet.has(leaf.id)) return;
-                  placedSet.add(leaf.id);
-                  const row = Math.floor(i / 2);
-                  const isRight = i % 2 === 1;
-                  const isLoneLast = (i === count - 1) && !isRight;
-                  leaf.x = isLoneLast ? Math.round(unitCenterX - NODE_W / 2) : (isRight ? rightX : leftX);
-                  leaf.y = Math.round(childY + row * LEAF_ROW_STEP + (isRight ? 14 : 0));
-                });
-              }
-
-              cursorX += u.width + GAP_X;
-            });
+            if (m.mode === 'row') {
+              let cursorX = centerX - m.rowTotalW / 2;
+              m.items.forEach(it => {
+                place(it.kid, cursorX + it.cm.leftExtent, startY, placedSet);
+                cursorX += it.cm.leftExtent + it.cm.rightExtent + GAP_X;
+              });
+            } else if (m.mode === 'spine') {
+              m.placements.forEach(p => {
+                if (p.side === 'center') {
+                  place(p.kid, centerX, startY + p.relY, placedSet);
+                } else if (p.side === 'left') {
+                  place(p.kid, centerX - m.spineGap / 2 - p.cm.rightExtent, startY + p.relY, placedSet);
+                } else {
+                  place(p.kid, centerX + m.spineGap / 2 + p.cm.leftExtent, startY + p.relY, placedSet);
+                }
+              });
+            }
           }
 
-          measure(root.id, new Set());
+          measure(root.id, 0, new Set());
           place(root, 5000, 5000, new Set());
 
           saveData(); render();
           setTimeout(() => smoothFocusOnTree(t), 80);
         }
       }
-
       /* ============================================================================
          HOISTED PM ARTIFACT ENGINE (RT-6A SCOPE FIX, RT-4A ESCAPING, RT-8A CHARTER FIX)
          ============================================================================ */
@@ -2765,8 +2804,7 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
                 <td style="border:1px solid #94A3B8; background:#E2E8F0; font-weight:700; padding:12px; vertical-align:top;">2. Objectives & Success Criteria</td>
                 <td style="border:1px solid #94A3B8; padding:12px; line-height:1.5;">
                   ${data.phases.map(p => `<div style="margin-bottom:4px;">• <strong>Phase ${p.index} (${escapeHTML(p.title)}):</strong> Complete ${p.tasks.length} work packages on schedule and within allocated budget.</div>`).join('')}
-                  <div style="margin-top:6px; color:#0D9488; font-weight:600;">• Target KPI: Achieve 100% Ripe/Harvested verification across all ${data.totalCount} defined project nodes.</div>
-                </td>
+              <div style="margin-top:6px; color:#0D9488; font-weight:600;">• Target KPI: Achieve 100% completion across all ${data.totalCount} defined project items.</div>                </td>
               </tr>
               <tr>
                 <td style="border:1px solid #94A3B8; background:#E2E8F0; font-weight:700; padding:12px; vertical-align:top;">3. Constraints</td>
@@ -2909,7 +2947,7 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
                 <th style="border:1px solid #CBD5E1; padding:8px; width:52px;">WBS</th>
                 <th style="border:1px solid #CBD5E1; padding:8px; width:55px; text-align:center;">At Risk</th>
                 <th style="border:1px solid #CBD5E1; padding:8px; text-align:left;">Phase / Task Deliverable</th>
-                <th style="border:1px solid #CBD5E1; padding:8px; width:70px; text-align:center;">Type</th>
+                <th style="border:1px solid #CBD5E1; padding:8px; width:120px; text-align:center;">Type</th>
                 <th style="border:1px solid #CBD5E1; padding:8px; width:100px; text-align:left;">Responsible</th>
                 <th style="border:1px solid #CBD5E1; padding:8px; width:82px; text-align:center;">Start</th>
                 <th style="border:1px solid #CBD5E1; padding:8px; width:82px; text-align:center;">End</th>
@@ -2931,8 +2969,8 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
                 <td style="border:1px solid #CBD5E1; padding:7px 8px; color:#475569; font-weight:600;">${escapeHTML(tk.wbs)}</td>
                 <td style="border:1px solid #CBD5E1; padding:7px 8px; text-align:center; font-weight:700; background:${tk.atRisk ? '#FEE2E2' : '#F0FDF4'}; color:${tk.atRisk ? '#DC2626' : '#16A34A'};">${tk.atRisk ? 'Yes' : 'No'}</td>
                 <td style="border:1px solid #CBD5E1; padding:7px 8px; font-weight:600; color:#0F172A;">${escapeHTML(tk.title)}${tk.desc ? `<div style="font-size:10px; color:#64748B; font-weight:400;">${escapeHTML(tk.desc)}</div>` : ''}</td>
-                <td style="border:1px solid #CBD5E1; padding:7px 8px; text-align:center; font-size:10px; text-transform:uppercase; color:#475569;">${escapeHTML(tk.type)}</td>
-                <td style="border:1px solid #CBD5E1; padding:7px 8px;">${escapeHTML(tk.primaryOwner)}</td>
+                <td style="border:1px solid #CBD5E1; padding:7px 8px; font-weight:600; color:#0F172A; max-width:280px; overflow-wrap:anywhere; word-break:break-word;">${escapeHTML(tk.title)}${tk.desc ? `<div style="font-size:10px; color:#64748B; font-weight:400; overflow-wrap:anywhere; word-break:break-word;">${escapeHTML(tk.desc)}</div>` : ''}</td>
+                <td style="border:1px solid #CBD5E1; padding:7px 8px; text-align:center; font-size:10.5px; font-weight:600; color:#475569;">${escapeHTML(getCorporateNodeType(tk.type))}</td>
                 <td style="border:1px solid #CBD5E1; padding:7px 8px; text-align:center;">${escapeHTML(tk.startDate)}</td>
                 <td style="border:1px solid #CBD5E1; padding:7px 8px; text-align:center;">${escapeHTML(tk.endDate)}</td>
                 <td style="border:1px solid #CBD5E1; padding:7px 8px; text-align:center; font-weight:600;">${tk.durationDays}d</td>
@@ -3046,11 +3084,11 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
             });
           });
         } else {
-          colDefs = `<col width="65"><col width="70"><col width="260"><col width="85"><col width="115"><col width="95"><col width="95"><col width="65"><col width="105"><col width="90"><col width="120">`;
+          colDefs = `<col width="65"><col width="70"><col width="260"><col width="140"><col width="115"><col width="95"><col width="95"><col width="65"><col width="105"><col width="90"><col width="120">`;
           tableRows += `<tr height="38">${cell(`${type === 'wbs' ? 'WORK BREAKDOWN STRUCTURE (WBS)' : 'PROJECT WORK PLAN & SCHEDULE'} - ${data.baseTitle}`, { colspan: 11, bg: '#0F172A', fg: '#2DD4BF', bold: true, size: 4 })}</tr>`;
           tableRows += `<tr height="26">${cell('Project Lead', { bg: '#E2E8F0', bold: true, colspan: 2 })}${cell(data.manager, { bg: '#FFFFFF', bold: true })}${cell('Schedule Window', { bg: '#E2E8F0', bold: true, colspan: 2 })}${cell(`${data.startDate} to ${data.endDate}`, { bg: '#FFFFFF', bold: true, colspan: 2, align: 'center' })}${cell('Progress', { bg: '#E2E8F0', bold: true })}${cell(`${data.progressPct}%`, { bg: '#DCFCE7', fg: '#166534', bold: true, align: 'center' })}${cell('Total Budget', { bg: '#E2E8F0', bold: true })}${cell(`$${data.totalSpentB.toFixed(0)} / $${data.totalBud.toFixed(0)}`, { bg: '#FFFFFF', bold: true, align: 'right' })}</tr>`;
           tableRows += `<tr height="26">${cell('Project Scope', { bg: '#E2E8F0', bold: true, colspan: 2 })}${cell(data.scopeStatement, { bg: '#FFFFFF', colspan: 6 })}${cell('Total Hours', { bg: '#E2E8F0', bold: true })}${cell(`${data.totalSpentH.toFixed(1)} / ${data.totalEstH.toFixed(1)} hrs`, { bg: '#FFFFFF', bold: true, colspan: 2, align: 'right' })}</tr>`;
-          tableRows += `<tr height="30">${cell('WBS', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 65 })}${cell('At Risk', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 70 })}${cell('Phase / Task Deliverable', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, width: 260 })}${cell('Type', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 85 })}${cell('Responsible', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, width: 115 })}${cell('Start Date', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 95 })}${cell('End Date', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 95 })}${cell('Days', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 65 })}${cell('Status', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 105 })}${cell('Priority', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 90 })}${cell('Spent / Budget', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'right', width: 120 })}</tr>`;
+          tableRows += `<tr height="30">${cell('WBS', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 65 })}${cell('At Risk', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 70 })}${cell('Phase / Task Deliverable', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, width: 260 })}${cell('Type', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 140 })}${cell('Responsible', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, width: 115 })}${cell('Start Date', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 95 })}${cell('End Date', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 95 })}${cell('Days', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 65 })}${cell('Status', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 105 })}${cell('Priority', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'center', width: 90 })}${cell('Spent / Budget', { th: true, bg: '#1E293B', fg: '#FFFFFF', bold: true, align: 'right', width: 120 })}</tr>`;
           const rowBanners = ['#FEF3C7', '#DBEAFE', '#FCE7F3', '#D1FAE5', '#EDE9FE'];
           data.phases.forEach((p, idx) => {
             const bg = rowBanners[idx % rowBanners.length];
@@ -3059,7 +3097,7 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
             const pDays = p.tasks.reduce((s, x) => s + x.durationDays, 0);
             tableRows += `<tr height="26">${cell(p.wbs, { bg, fg: '#0F172A', bold: true, align: 'center' })}${cell('', { bg })}${cell(`Phase ${p.index}: ${p.title} (${p.tasks.length} Work Packages)`, { colspan: 5, bg, fg: '#0F172A', bold: true })}${cell(`${pDays}d`, { bg, fg: '#0F172A', bold: true, align: 'center' })}${cell('PHASE', { colspan: 2, bg, fg: '#475569', bold: true, align: 'center' })}${cell(`$${pSpent.toFixed(0)} / $${pBud.toFixed(0)}`, { bg, fg: '#0F172A', bold: true, align: 'right' })}</tr>`;
             p.tasks.forEach(tk => {
-              tableRows += `<tr height="24">${cell(tk.wbs, { bg: '#FFFFFF', fg: '#475569', bold: true, align: 'center' })}${cell(tk.atRisk ? 'YES' : 'No', { bg: tk.atRisk ? '#FEE2E2' : '#DCFCE7', fg: tk.atRisk ? '#DC2626' : '#166534', bold: true, align: 'center' })}${cell(tk.title + (tk.desc ? ` - ${tk.desc}` : ''), { bg: '#FFFFFF', fg: '#0F172A', bold: true })}${cell(tk.type.toUpperCase(), { bg: '#F8FAFC', fg: '#475569', align: 'center' })}${cell(tk.primaryOwner, { bg: '#FFFFFF', fg: '#0F172A' })}${cell(tk.startDate, { bg: '#FFFFFF', fg: '#334155', align: 'center' })}${cell(tk.endDate, { bg: '#FFFFFF', fg: '#334155', align: 'center' })}${cell(`${tk.durationDays}d`, { bg: '#FFFFFF', fg: '#0F172A', bold: true, align: 'center' })}${cell(tk.status, { bg: statusBg(tk.status), fg: statusFg(tk.status), bold: true, align: 'center' })}${cell(tk.priority, { bg: prioBg(tk.priority), fg: prioFg(tk.priority), bold: true, align: 'center' })}${cell(`$${tk.spent.toFixed(0)} / $${tk.budget.toFixed(0)}`, { bg: '#FFFFFF', fg: '#0F172A', bold: true, align: 'right' })}</tr>`;
+              tableRows += `<tr height="24">${cell(tk.wbs, { bg: '#FFFFFF', fg: '#475569', bold: true, align: 'center' })}${cell(tk.atRisk ? 'YES' : 'No', { bg: tk.atRisk ? '#FEE2E2' : '#DCFCE7', fg: tk.atRisk ? '#DC2626' : '#166534', bold: true, align: 'center' })}${cell(tk.title + (tk.desc ? ` - ${tk.desc}` : ''), { bg: '#FFFFFF', fg: '#0F172A', bold: true })}${cell(getCorporateNodeType(tk.type), { bg: '#F8FAFC', fg: '#475569', align: 'center' })}${cell(tk.primaryOwner, { bg: '#FFFFFF', fg: '#0F172A' })}${cell(tk.startDate, { bg: '#FFFFFF', fg: '#334155', align: 'center' })}${cell(tk.endDate, { bg: '#FFFFFF', fg: '#334155', align: 'center' })}${cell(`${tk.durationDays}d`, { bg: '#FFFFFF', fg: '#0F172A', bold: true, align: 'center' })}${cell(tk.status, { bg: statusBg(tk.status), fg: statusFg(tk.status), bold: true, align: 'center' })}${cell(tk.priority, { bg: prioBg(tk.priority), fg: prioFg(tk.priority), bold: true, align: 'center' })}${cell(`$${tk.spent.toFixed(0)} / $${tk.budget.toFixed(0)}`, { bg: '#FFFFFF', fg: '#0F172A', bold: true, align: 'right' })}</tr>`;
             });
           });
         }
@@ -3193,8 +3231,8 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
         } else {
           const cols = [
             { label: 'WBS', w: 56, align: 'center' }, { label: 'Risk', w: 52, align: 'center' },
-            { label: 'Phase / Task Deliverable', w: 280, align: 'left' }, { label: 'Type', w: 68, align: 'center' },
-            { label: 'Responsible', w: 120, align: 'left' }, { label: 'Start', w: 86, align: 'center' },
+            { label: 'Phase / Task Deliverable', w: 226, align: 'left' }, { label: 'Type', w: 136, align: 'center' },
+            { label: 'Responsible', w: 106, align: 'left' }, { label: 'Start', w: 86, align: 'center' },
             { label: 'End', w: 86, align: 'center' }, { label: 'Days', w: 54, align: 'center' },
             { label: 'Status', w: 96, align: 'center' }, { label: 'Priority', w: 78, align: 'center' },
             { label: 'Budget', w: 88, align: 'right' }
@@ -3212,9 +3250,9 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
               let rx = 28;
               drawCell(rx, y, 56, 26, '#FFFFFF', '#475569', tk.wbs, true, 'center'); rx += 56;
               drawCell(rx, y, 52, 26, tk.atRisk ? '#FEE2E2' : '#F0FDF4', tk.atRisk ? '#DC2626' : '#16A34A', tk.atRisk ? 'Yes' : 'No', true, 'center'); rx += 52;
-              drawCell(rx, y, 280, 26, '#FFFFFF', '#0F172A', tk.title, true, 'left'); rx += 280;
-              drawCell(rx, y, 68, 26, '#FFFFFF', '#475569', tk.type.toUpperCase(), false, 'center'); rx += 68;
-              drawCell(rx, y, 120, 26, '#FFFFFF', '#1E293B', tk.primaryOwner, false, 'left'); rx += 120;
+              drawCell(rx, y, 226, 26, '#FFFFFF', '#0F172A', tk.title, true, 'left'); rx += 226;
+              drawCell(rx, y, 136, 26, '#FFFFFF', '#475569', getCorporateNodeType(tk.type), false, 'center'); rx += 136;
+              drawCell(rx, y, 106, 26, '#FFFFFF', '#1E293B', tk.primaryOwner, false, 'left'); rx += 106;
               drawCell(rx, y, 86, 26, '#FFFFFF', '#334155', tk.startDate, false, 'center'); rx += 86;
               drawCell(rx, y, 86, 26, '#FFFFFF', '#334155', tk.endDate, false, 'center'); rx += 86;
               drawCell(rx, y, 54, 26, '#FFFFFF', '#0F172A', `${tk.durationDays}d`, true, 'center'); rx += 54;
@@ -3224,6 +3262,7 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
               y += 26;
             });
           });
+            
         }
         return c;
       }
@@ -3278,7 +3317,195 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
         document.body.appendChild(a); a.click(); a.remove();
       }
 
+      const studioView = {
+        x: 16, y: 16, scale: 1, fitScale: 1, minScale: 0.2, maxScale: 3.0,
+        contentW: 1000, contentH: 800, initialized: false
+      };
+
+      function applyStudioTransform(animate = false) {
+        const container = document.getElementById('studio-preview-container');
+        const stage = document.getElementById('studio-stage');
+        const paper = document.getElementById('studio-paper');
+        if (!container || !stage || !paper) return;
+
+        const cw = container.clientWidth || window.innerWidth;
+        const ch = container.clientHeight || (window.innerHeight * 0.75);
+        const pad = cw < 600 ? 12 : 20;
+
+        const realH = paper.offsetHeight > 40 ? paper.offsetHeight : studioView.contentH;
+        const scaledW = studioView.contentW * studioView.scale;
+        const scaledH = realH * studioView.scale;
+
+        if (scaledW + pad * 2 <= cw) {
+          studioView.x = (cw - scaledW) / 2;
+        } else {
+          studioView.x = Math.min(pad, Math.max(cw - scaledW - pad, studioView.x));
+        }
+
+        if (scaledH + pad * 2 <= ch) {
+          studioView.y = pad;
+        } else {
+          studioView.y = Math.min(pad, Math.max(ch - scaledH - pad, studioView.y));
+        }
+
+        stage.style.transition = animate ? 'transform 0.25s cubic-bezier(0.25, 1, 0.5, 1)' : 'none';
+        stage.style.transform = `translate(${studioView.x}px, ${studioView.y}px) scale(${studioView.scale})`;
+      }
+
+      function fitStudioPreview(animate = false) {
+        const container = document.getElementById('studio-preview-container');
+        const paper = document.getElementById('studio-paper');
+        if (!container || !paper) return;
+
+        const cw = container.clientWidth || window.innerWidth;
+        const pad = cw < 600 ? 12 : 20;
+        const fit = Math.min(1, Math.max(0.2, (cw - pad * 2) / studioView.contentW));
+
+        studioView.fitScale = fit;
+        studioView.minScale = fit;
+        studioView.scale = fit;
+        studioView.x = (cw - studioView.contentW * fit) / 2;
+        studioView.y = pad;
+        applyStudioTransform(animate);
+      }
+
+      function initStudioZoomPan() {
+        if (studioView.initialized) return;
+        const container = document.getElementById('studio-preview-container');
+        if (!container) return;
+        studioView.initialized = true;
+
+        const pointers = new Map();
+        let dragStartX = 0, dragStartY = 0, origX = 0, origY = 0, movedDist = 0;
+        let prevDist = null, prevMidX = null, prevMidY = null, wasPinching = false;
+        let lastTapTime = 0;
+
+        container.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          container.setPointerCapture(e.pointerId);
+          pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+          if (pointers.size === 1) {
+            wasPinching = false;
+            movedDist = 0;
+            dragStartX = e.clientX;
+            dragStartY = e.clientY;
+            origX = studioView.x;
+            origY = studioView.y;
+            container.style.cursor = 'grabbing';
+          } else if (pointers.size >= 2) {
+            wasPinching = true;
+            prevDist = null;
+            prevMidX = null;
+            prevMidY = null;
+          }
+        });
+
+        container.addEventListener('pointermove', (e) => {
+          if (!pointers.has(e.pointerId)) return;
+          e.stopPropagation();
+          pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+          if (pointers.size >= 2) {
+            const pts = Array.from(pointers.values());
+            const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+            const rect = container.getBoundingClientRect();
+            const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+            const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+
+            if (prevDist && prevMidX !== null) {
+              const ratio = dist / prevDist;
+              const newScale = Math.min(studioView.maxScale, Math.max(studioView.minScale, studioView.scale * ratio));
+              studioView.x += (midX - prevMidX);
+              studioView.y += (midY - prevMidY);
+              studioView.x = midX - (midX - studioView.x) * (newScale / studioView.scale);
+              studioView.y = midY - (midY - studioView.y) * (newScale / studioView.scale);
+              studioView.scale = newScale;
+              applyStudioTransform(false);
+            }
+            prevDist = dist;
+            prevMidX = midX;
+            prevMidY = midY;
+          } else if (pointers.size === 1 && !wasPinching) {
+            const dx = e.clientX - dragStartX;
+            const dy = e.clientY - dragStartY;
+            movedDist = Math.max(movedDist, Math.hypot(dx, dy));
+            studioView.x = origX + dx;
+            studioView.y = origY + dy;
+            applyStudioTransform(false);
+          }
+        });
+
+        const endStudioPointer = (e) => {
+          if (!pointers.has(e.pointerId)) return;
+          e.stopPropagation();
+          pointers.delete(e.pointerId);
+
+          if (pointers.size === 0) {
+            container.style.cursor = 'grab';
+            if (!wasPinching && movedDist < 10) {
+              const now = Date.now();
+              if (now - lastTapTime < 300) {
+                lastTapTime = 0;
+                if (studioView.scale > studioView.fitScale * 1.12) {
+                  fitStudioPreview(true);
+                } else {
+                  const rect = container.getBoundingClientRect();
+                  const tx = e.clientX - rect.left;
+                  const ty = e.clientY - rect.top;
+                  const targetScale = Math.min(studioView.maxScale, Math.max(1.0, studioView.fitScale * 2.2));
+                  studioView.x = tx - (tx - studioView.x) * (targetScale / studioView.scale);
+                  studioView.y = ty - (ty - studioView.y) * (targetScale / studioView.scale);
+                  studioView.scale = targetScale;
+                  applyStudioTransform(true);
+                }
+              } else {
+                lastTapTime = now;
+              }
+            }
+            wasPinching = false;
+            prevDist = null;
+          } else if (pointers.size === 1) {
+            const rem = Array.from(pointers.values())[0];
+            dragStartX = rem.x;
+            dragStartY = rem.y;
+            origX = studioView.x;
+            origY = studioView.y;
+            prevDist = null;
+          }
+        };
+
+        container.addEventListener('pointerup', endStudioPointer);
+        container.addEventListener('pointercancel', endStudioPointer);
+
+        container.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.ctrlKey || e.metaKey) {
+            const rect = container.getBoundingClientRect();
+            const mx = e.clientX - rect.left;
+            const my = e.clientY - rect.top;
+            const factor = e.deltaY < 0 ? 1.12 : 0.89;
+            const newScale = Math.min(studioView.maxScale, Math.max(studioView.minScale, studioView.scale * factor));
+            studioView.x = mx - (mx - studioView.x) * (newScale / studioView.scale);
+            studioView.y = my - (my - studioView.y) * (newScale / studioView.scale);
+            studioView.scale = newScale;
+          } else {
+            studioView.x -= e.deltaX;
+            studioView.y -= e.deltaY;
+          }
+          applyStudioTransform(false);
+        }, { passive: false });
+
+        window.addEventListener('resize', () => {
+          if (document.getElementById('modal-artifact-studio').classList.contains('open')) {
+            fitStudioPreview(false);
+          }
+        });
+      }
+
       function openArtifactStudio(type, previewFormat = 'pdf') {
+        initStudioZoomPan();
         currentArtifactType = type;
         currentPreviewFormat = previewFormat;
         const data = compileProjectArtifactData();
@@ -3287,12 +3514,17 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
         document.getElementById('studio-doc-title').innerText = `${titles[type] || 'Artifact'} (${modeLabel}) — ${data.baseTitle}`;
 
         const paper = document.getElementById('studio-paper');
+        studioView.contentW = 1000;
+        paper.style.width = '1000px';
+
         if (previewFormat === 'pdf') {
           const canvas = renderArtifactToCanvas(type, data);
+          studioView.contentH = Math.round(1000 * (canvas.height / canvas.width));
           paper.style.padding = '0';
           paper.style.background = 'transparent';
-          paper.innerHTML = `<img src="${canvas.toDataURL('image/png')}" style="width:100%; height:auto; display:block; border-radius:6px; box-shadow:0 8px 28px rgba(0,0,0,0.5);">`;
+          paper.innerHTML = `<img src="${canvas.toDataURL('image/png')}" draggable="false" style="width:100%; height:auto; display:block; border-radius:6px; box-shadow:0 8px 28px rgba(0,0,0,0.5); pointer-events:none;">`;
         } else {
+          studioView.contentH = 800;
           paper.style.padding = '24px';
           paper.style.background = '#FFFFFF';
           paper.innerHTML = `
@@ -3300,12 +3532,14 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
               <span>📊 SPREADSHEET WORKBOOK PREVIEW (${escapeHTML(type.toUpperCase())}.XLS)</span>
               <span>Ready for Excel / Calc / Numbers</span>
             </div>
-            <div style="border:2px solid #107C41; padding:14px; background:#FFFFFF; overflow-x:auto;">
+            <div style="border:2px solid #107C41; padding:14px; background:#FFFFFF;">
               ${buildArtifactHTML(type, data)}
             </div>`;
         }
+
         document.getElementById('modal-pm-tools').classList.remove('open');
         document.getElementById('modal-artifact-studio').classList.add('open');
+        requestAnimationFrame(() => fitStudioPreview(false));
       }
 
       /* ============================================================================
@@ -3638,8 +3872,12 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
                 if (parts.length > 1) parentId = wbsMap[parts.slice(0, -1).join('.')] || 'n_root';
                 wbsMap[cleanWbs] = id;
 
-                const isPhase = parts.length === 1 && (/phase/i.test(rawTitleStr) || /phase|branch/i.test(typeStr));
-                const nType = isPhase ? 'branch' : (/deliverable|fruit|milestone/i.test(typeStr) ? 'fruit' : (/recurring|pinecone/i.test(typeStr) ? 'pinecone' : 'leaf'));
+                const isPhase = parts.length === 1 && (/phase/i.test(rawTitleStr) || /phase|branch|category|group/i.test(typeStr));
+                const nType = isPhase ? 'branch'
+                  : (/recurring|pinecone/i.test(typeStr) ? 'pinecone'
+                  : (/deliverable|fruit|milestone/i.test(typeStr) ? 'fruit'
+                  : (/linked\s*project|related\s*project|seed/i.test(typeStr) ? 'seed'
+                  : (/category|group|branch/i.test(typeStr) ? 'branch' : 'leaf'))));
                 const isDone = /complete|ripe|done|harvested/i.test(statusStr || '');
                 const cleanOwner = (ownerStr && !/^(Complete|Not Started|In Progress|At Risk|R|A|C|I|-|\d+d)$/i.test(ownerStr.trim())) ? ownerStr.trim() : '';
 
@@ -3822,6 +4060,7 @@ return String(str).replace(/&/g, '\x26amp;').replace(/</g, '\x26lt;').replace(/>
         });
 
         window.addEventListener('pointerdown', (e) => {
+          if (e.target && e.target.closest && e.target.closest('#modal-artifact-studio')) return;
           activePointers.set(e.pointerId, e);
           if (activePointers.size >= 2) {
             const pts = Array.from(activePointers.values());
